@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d1017" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="stylesheet" href="/styles.css" />
+  <title>RemoteTest Bridge</title>
+</head>
+<body>
+  <!-- Top HUD -->
+  <div class="top-bar">
+    <div class="status-pill">
+      <span id="statusDot" class="status-dot"></span>
+      <span id="statusText" class="status-text">未连接</span>
+    </div>
+    <div class="top-actions">
+      <button id="zoomBtn" class="chip-btn" title="重置缩放">1.0x</button>
+      <button id="fullscreenBtn" class="chip-btn" title="切换全屏">全屏</button>
+      <button id="keyframeBtn" class="chip-btn" title="刷新关键帧">刷新</button>
+      <button id="reconnectBtn" class="chip-btn" title="重新连接">重连</button>
+    </div>
+  </div>
+
+  <!-- Video Stage -->
+  <div id="stage" class="stage">
+    <div id="videoTransform" class="video-transform">
+      <video id="remoteVideo" autoplay playsinline muted></video>
+    </div>
+    <div id="emptyHint" class="empty-hint">
+      <div>📱 点击底部 <b>「窗口」</b> 选择要远程测试的 Windows 应用</div>
+      <div style="font-size: 12px; opacity: 0.75;">支持双指缩放 (最高 4x) · 单指长按 450ms 自动右键</div>
+    </div>
+  </div>
+
+  <!-- One-handed floating bottom toolbar -->
+  <div class="toolbar">
+    <button id="modeLeftBtn" class="tool-btn active">
+      <span class="ico">👆</span><span>左键</span>
+    </button>
+    <button id="modeRightBtn" class="tool-btn">
+      <span class="ico">🖱️</span><span>右键</span>
+    </button>
+    <button id="modeScrollBtn" class="tool-btn">
+      <span class="ico">↕️</span><span>滚轮</span>
+    </button>
+    <button id="inputBtn" class="tool-btn">
+      <span class="ico">⌨️</span><span>输入</span>
+    </button>
+    <button id="windowBtn" class="tool-btn">
+      <span class="ico">🪟</span><span>窗口</span>
+    </button>
+    <button id="bugBtn" class="tool-btn bug-btn">
+      <span class="ico">🐛</span><span>报 Bug</span>
+    </button>
+  </div>
+
+  <!-- Window selector sheet -->
+  <div id="windowSheet" class="sheet-backdrop hidden">
+    <div class="sheet">
+      <div class="sheet-header">
+        <span>选择目标窗口</span>
+        <div class="row">
+          <button id="refreshWindowsBtn" class="chip-btn">刷新列表</button>
+          <button id="closeWindowSheet" class="chip-btn">关闭</button>
+        </div>
+      </div>
+      <div id="windowList" class="window-list">
+        <div class="window-empty">正在加载窗口列表...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Text & shortcuts sheet -->
+  <div id="inputSheet" class="sheet-backdrop hidden">
+    <div class="sheet">
+      <div class="sheet-header">
+        <span>输入文本 / 快捷键</span>
+        <button id="closeInputSheet" class="chip-btn">关闭</button>
+      </div>
+      <div class="row">
+        <input id="textInput" type="text" placeholder="支持中文、语音转文字输入..." autocomplete="off" />
+        <button id="sendTextBtn" class="primary-btn" style="flex-shrink:0;">发送</button>
+      </div>
+      <div class="shortcut-grid">
+        <button class="shortcut-pill" data-keys="enter">Enter</button>
+        <button class="shortcut-pill" data-keys="esc">Esc</button>
+        <button class="shortcut-pill" data-keys="tab">Tab</button>
+        <button class="shortcut-pill" data-keys="backspace">Backspace</button>
+        <button class="shortcut-pill" data-keys="ctrl,a">Ctrl+A</button>
+        <button class="shortcut-pill" data-keys="ctrl,c">Ctrl+C</button>
+        <button class="shortcut-pill" data-keys="ctrl,v">Ctrl+V</button>
+        <button class="shortcut-pill" data-keys="ctrl,z">Ctrl+Z</button>
+        <button class="shortcut-pill" data-keys="f5">F5 刷新</button>
+        <button class="shortcut-pill" data-keys="ctrl,r">Ctrl+R</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bug Annotation Overlay -->
+  <div id="annotateOverlay" class="annotate-overlay hidden">
+    <div class="annotate-bar">
+      <button id="annotateCancelBtn" class="chip-btn">取消</button>
+      <span style="font-size:14px; font-weight:600;">手指拖动框选问题区域</span>
+      <div class="row">
+        <button id="annotateUndoBtn" class="chip-btn">撤销</button>
+        <button id="annotateClearBtn" class="chip-btn">清空</button>
+      </div>
+    </div>
+    <div class="annotate-canvas-wrap">
+      <canvas id="annotateCanvas"></canvas>
+    </div>
+    <div class="annotate-footer">
+      <textarea id="bugNoteInput" placeholder="输入或语音描述发现的 Bug（例如：点击保存后列表未刷新）..."></textarea>
+      <button id="annotateSubmitBtn" class="danger-btn">提交红框反馈给 AI</button>
+    </div>
+  </div>
+
+  <!-- Toast notifications -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

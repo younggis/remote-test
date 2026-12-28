@@ -1,0 +1,20 @@
+# Rust
+/host-agent/target/
+**/*.rs.bk
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+
+# Local runtime feedback, captures, logs & personal launcher overrides
+.remote-test/
+start-host.local.bat
+.env
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
