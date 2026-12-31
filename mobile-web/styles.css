@@ -80,6 +80,37 @@ html, body {
   text-overflow: ellipsis;
 }
 
+.net-stats {
+  font-size: 11px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+  color: var(--success);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.net-stats.hidden { display: none; }
+.net-stats.warn { color: var(--warn); }
+.net-stats.bad { color: var(--danger); }
+
+.screenshot-preview-wrap {
+  max-height: 55vh;
+  overflow: auto;
+  background: #000;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.screenshot-preview-wrap img {
+  max-width: 100%;
+  max-height: 54vh;
+  object-fit: contain;
+  display: block;
+}
+
 .top-actions {
   display: flex;
   align-items: center;

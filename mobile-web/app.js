@@ -14,6 +14,8 @@ const transformEl = document.getElementById('videoTransform');
 const emptyHint = document.getElementById('emptyHint');
 const statusDot = document.getElementById('statusDot');
 const statusText = document.getElementById('statusText');
+const netStatsEl = document.getElementById('netStats');
+const qualityBtn = document.getElementById('qualityBtn');
 const zoomBtn = document.getElementById('zoomBtn');
 const toastContainer = document.getElementById('toastContainer');
 
@@ -21,6 +23,19 @@ const windowListEl = document.getElementById('windowList');
 const windowSheet = document.getElementById('windowSheet');
 const inputSheet = document.getElementById('inputSheet');
 const textInputEl = document.getElementById('textInput');
+const screenshotSheet = document.getElementById('screenshotSheet');
+const screenshotImg = document.getElementById('screenshotImg');
+
+const QUALITY_PRESETS = [
+  { key: 'smooth', label: '流畅', maxEdge: 960, fps: 12, bitrate: 700_000 },
+  { key: 'balanced', label: '均衡', maxEdge: 1280, fps: 15, bitrate: 1_500_000 },
+  { key: 'hd', label: '高清', maxEdge: 1920, fps: 20, bitrate: 3_500_000 },
+];
+let qualityIdx = Math.max(
+  0,
+  QUALITY_PRESETS.findIndex((p) => p.key === (localStorage.getItem('rtb_quality') || 'smooth'))
+);
+qualityBtn.textContent = QUALITY_PRESETS[qualityIdx].label;
 
 const modeLeftBtn = document.getElementById('modeLeftBtn');
 const modeRightBtn = document.getElementById('modeRightBtn');
@@ -84,6 +99,27 @@ const rtc = new RtcClient({
     statusText.textContent = text;
     if (state === 'connected') {
       fetchWindowListHttp();
+      const preset = QUALITY_PRESETS[qualityIdx];
+      rtc.setQuality(preset.maxEdge, preset.fps, preset.bitrate);
+    } else if (state !== 'connecting') {
+      netStatsEl.classList.add('hidden');
+    }
+  },
+  onStats({ rttMs, fps, kbps }) {
+    const parts = [];
+    if (typeof rttMs === 'number') parts.push(`${rttMs}ms`);
+    if (typeof fps === 'number') parts.push(`${fps}fps`);
+    if (typeof kbps === 'number' && kbps > 0) {
+      parts.push(kbps >= 1000 ? `${(kbps / 1000).toFixed(1)}M` : `${kbps}k`);
+    }
+    if (parts.length > 0) {
+      netStatsEl.textContent = parts.join('·');
+      netStatsEl.classList.remove('hidden', 'warn', 'bad');
+      if (typeof rttMs === 'number' && rttMs >= 200) {
+        netStatsEl.classList.add('bad');
+      } else if (typeof rttMs === 'number' && rttMs >= 90) {
+        netStatsEl.classList.add('warn');
+      }
     }
   },
   onMessage(msg) {
@@ -101,6 +137,12 @@ const rtc = new RtcClient({
         emptyHint.classList.add('hidden');
         statusText.textContent = msg.title || '已选择窗口';
         showToast(`已切换窗口：${msg.title}`, 'success');
+        break;
+      case 'quality_changed':
+        showToast(
+          `画质已切换：${QUALITY_PRESETS[qualityIdx].label} (${msg.max_edge}px · ${msg.fps}fps · ${(msg.bitrate / 1e6).toFixed(1)}M)`,
+          'success'
+        );
         break;
       case 'feedback_saved':
         showToast(`反馈已保存 (${msg.id})，可让 AI 读取修复`, 'success');
@@ -151,6 +193,16 @@ function setControlMode(mode) {
 modeLeftBtn.onclick = () => setControlMode('left');
 modeRightBtn.onclick = () => setControlMode('right');
 modeScrollBtn.onclick = () => setControlMode('scroll');
+
+qualityBtn.onclick = () => {
+  qualityIdx = (qualityIdx + 1) % QUALITY_PRESETS.length;
+  const preset = QUALITY_PRESETS[qualityIdx];
+  qualityBtn.textContent = preset.label;
+  localStorage.setItem('rtb_quality', preset.key);
+  if (!rtc.setQuality(preset.maxEdge, preset.fps, preset.bitrate)) {
+    showToast(`已预设为「${preset.label}」，连接后生效`, '');
+  }
+};
 
 zoomBtn.onclick = () => gesture.resetZoom();
 
@@ -237,8 +289,133 @@ document.getElementById('annotateSubmitBtn').onclick = () => {
   }
 };
 
+// Quick screenshot: instant 0ms capture from live decoded <video> frame,
+// with optional server-side full-res original fetch ("拉取原画")
+const screenshotTitleEl = document.getElementById('screenshotTitle');
+const screenshotLoadingEl = document.getElementById('screenshotLoading');
+const saveScreenshotBtn = document.getElementById('saveScreenshotBtn');
+const shareScreenshotBtn = document.getElementById('shareScreenshotBtn');
+const hdScreenshotBtn = document.getElementById('hdScreenshotBtn');
+let lastScreenshotBlob = null;
+let lastScreenshotUrl = null;
+let lastScreenshotName = 'screenshot.jpg';
+
+function showScreenshotBlob(blob, ext, labelPrefix) {
+  if (lastScreenshotUrl) URL.revokeObjectURL(lastScreenshotUrl);
+  lastScreenshotBlob = blob;
+  lastScreenshotUrl = URL.createObjectURL(blob);
+  const ts = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  lastScreenshotName = `remotetest_${ts}.${ext}`;
+  screenshotImg.onload = () => {
+    const kb = Math.max(1, Math.round(blob.size / 1024));
+    screenshotTitleEl.textContent = `${labelPrefix} (${screenshotImg.naturalWidth}×${screenshotImg.naturalHeight} · ${kb} KB)`;
+    screenshotLoadingEl.style.display = 'none';
+    screenshotImg.style.display = 'block';
+    saveScreenshotBtn.disabled = false;
+    shareScreenshotBtn.disabled = false;
+  };
+  screenshotImg.src = lastScreenshotUrl;
+}
+
+async function fetchServerOriginalScreenshot() {
+  if (!token) {
+    showToast('缺少访问 Token', 'error');
+    return;
+  }
+  screenshotTitleEl.textContent = '正在拉取电脑原画...';
+  screenshotLoadingEl.textContent = '正在从电脑下载全分辨率原图，请稍候...';
+  screenshotLoadingEl.style.display = 'block';
+  screenshotImg.style.display = 'none';
+  saveScreenshotBtn.disabled = true;
+  shareScreenshotBtn.disabled = true;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const resp = await fetch(`/api/screenshot?token=${encodeURIComponent(token)}`, {
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      const errText = await resp.text();
+      throw new Error(errText || `HTTP ${resp.status}`);
+    }
+    const contentType = resp.headers.get('content-type') || 'image/jpeg';
+    const ext = contentType.includes('png') ? 'png' : 'jpg';
+    const blob = await resp.blob();
+    showScreenshotBlob(blob, ext, '电脑原画');
+  } catch (err) {
+    const msg = err.name === 'AbortError' ? '下载超时（30s），弱网建议直接点截图秒截' : err.message;
+    screenshotTitleEl.textContent = '原画拉取失败';
+    screenshotLoadingEl.textContent = `❌ ${msg}`;
+    showToast(`截图失败: ${msg}`, 'error');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+document.getElementById('screenshotBtn').onclick = () => {
+  screenshotSheet.classList.remove('hidden');
+  const vw = videoEl.videoWidth;
+  const vh = videoEl.videoHeight;
+  if (vw > 0 && vh > 0) {
+    // Instant local frame capture (< 50ms, zero network wait even on slow 4G/DERP)
+    const canvas = document.createElement('canvas');
+    canvas.width = vw;
+    canvas.height = vh;
+    canvas.getContext('2d').drawImage(videoEl, 0, 0, vw, vh);
+    canvas.toBlob(
+      (blob) => {
+        if (blob) {
+          showScreenshotBlob(blob, 'jpg', '实时截图');
+        } else {
+          fetchServerOriginalScreenshot();
+        }
+      },
+      'image/jpeg',
+      0.92
+    );
+  } else {
+    fetchServerOriginalScreenshot();
+  }
+};
+
+hdScreenshotBtn.onclick = () => fetchServerOriginalScreenshot();
+
+document.getElementById('closeScreenshotSheet').onclick = () => {
+  screenshotSheet.classList.add('hidden');
+};
+
+saveScreenshotBtn.onclick = () => {
+  if (!lastScreenshotUrl) return;
+  const a = document.createElement('a');
+  a.href = lastScreenshotUrl;
+  a.download = lastScreenshotName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  showToast(`已保存 ${lastScreenshotName} 到手机「下载 / 相册」`, 'success');
+};
+
+shareScreenshotBtn.onclick = async () => {
+  if (!lastScreenshotBlob) return;
+  try {
+    const mime = lastScreenshotBlob.type || 'image/jpeg';
+    const file = new File([lastScreenshotBlob], lastScreenshotName, { type: mime });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: 'RemoteTest 电脑截图' });
+    } else {
+      showToast('当前浏览器不支持系统分享，请点左侧「保存到手机」', 'error');
+    }
+  } catch (err) {
+    if (err.name !== 'AbortError') {
+      showToast(`分享失败: ${err.message}`, 'error');
+    }
+  }
+};
+
 // Close sheets when tapping backdrop
-[windowSheet, inputSheet].forEach((sheet) => {
+[windowSheet, inputSheet, screenshotSheet].forEach((sheet) => {
   sheet.addEventListener('click', (e) => {
     if (e.target === sheet) sheet.classList.add('hidden');
   });

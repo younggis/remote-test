@@ -144,6 +144,21 @@ async fn main() -> Result<()> {
                 ClientMessage::RequestKeyframe => {
                     capture.request_keyframe();
                 }
+                ClientMessage::SetQuality {
+                    max_edge,
+                    fps,
+                    bitrate,
+                } => {
+                    let (e, f, b) = capture.set_quality(max_edge, fps, bitrate);
+                    send_dc_message(
+                        dc,
+                        &HostMessage::QualityChanged {
+                            max_edge: e,
+                            fps: f,
+                            bitrate: b,
+                        },
+                    );
+                }
                 ClientMessage::Ping => {}
                 ClientMessage::SubmitFeedback { note, annotations } => {
                     let Some(raw_frame) = capture.latest_raw_frame() else {

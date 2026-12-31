@@ -66,6 +66,11 @@ pub enum ClientMessage {
         keys: Vec<String>,
     },
     RequestKeyframe,
+    SetQuality {
+        max_edge: u32,
+        fps: u32,
+        bitrate: u32,
+    },
     Ping,
     SubmitFeedback {
         note: String,
@@ -90,6 +95,11 @@ pub enum HostMessage {
         title: String,
         width: i32,
         height: i32,
+    },
+    QualityChanged {
+        max_edge: u32,
+        fps: u32,
+        bitrate: u32,
     },
     FeedbackSaved {
         id: String,

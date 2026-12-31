@@ -1,13 +1,19 @@
 export class RtcClient {
-  constructor({ videoEl, token, onStatus, onMessage }) {
+  constructor({ videoEl, token, onStatus, onMessage, onStats }) {
     this.videoEl = videoEl;
     this.token = token;
     this.onStatus = onStatus;
     this.onMessage = onMessage;
+    this.onStats = onStats;
     this.pc = null;
     this.dc = null;
     this.reconnectTimer = null;
     this.pingTimer = null;
+    this.statsTimer = null;
+    this.lastPingSentAt = 0;
+    this.lastRttMs = null;
+    this.lastBytesReceived = 0;
+    this.lastStatsAt = 0;
     this.manualClose = false;
   }
 
@@ -45,12 +51,21 @@ export class RtcClient {
             this.requestKeyframe();
           }
         }, 120);
-        // Keep UDP/Tailscale/webrtc-rs ICE connection alive every 3s
+        // Keep UDP/Tailscale/webrtc-rs ICE connection alive every 3s & measure RTT
         this.pingTimer = setInterval(() => {
           if (this.dc === dc && dc.readyState === 'open') {
+            this.lastPingSentAt = performance.now();
             this.send({ type: 'ping' });
           }
         }, 3000);
+        this.lastPingSentAt = performance.now();
+        this.send({ type: 'ping' });
+
+        // Poll WebRTC inbound video stats (FPS + bitrate) every 2s
+        clearInterval(this.statsTimer);
+        this.lastBytesReceived = 0;
+        this.lastStatsAt = 0;
+        this.statsTimer = setInterval(() => this._pollStats(pc), 2000);
       };
 
       dc.onclose = () => {
@@ -63,6 +78,10 @@ export class RtcClient {
         if (this.dc !== dc) return;
         try {
           const msg = JSON.parse(event.data);
+          if (msg.type === 'pong' && this.lastPingSentAt > 0) {
+            this.lastRttMs = Math.round(performance.now() - this.lastPingSentAt);
+            this.onStats?.({ rttMs: this.lastRttMs });
+          }
           this.onMessage(msg);
         } catch (err) {
           console.warn('Invalid host message:', err);
@@ -173,8 +192,48 @@ export class RtcClient {
     return this.send({ type: 'request_keyframe' });
   }
 
+  setQuality(maxEdge, fps, bitrate) {
+    return this.send({
+      type: 'set_quality',
+      max_edge: maxEdge,
+      fps,
+      bitrate,
+    });
+  }
+
   submitFeedback(note, annotations) {
     return this.send({ type: 'submit_feedback', note, annotations });
+  }
+
+  async _pollStats(pc) {
+    if (this.pc !== pc || !this.onStats) return;
+    try {
+      const report = await pc.getStats();
+      let fps = null;
+      let kbps = null;
+      let packetsLost = null;
+      report.forEach((stat) => {
+        if (stat.type === 'inbound-rtp' && stat.kind === 'video') {
+          if (typeof stat.framesPerSecond === 'number') {
+            fps = Math.round(stat.framesPerSecond);
+          }
+          if (typeof stat.packetsLost === 'number') {
+            packetsLost = stat.packetsLost;
+          }
+          if (typeof stat.bytesReceived === 'number') {
+            const now = stat.timestamp || performance.now();
+            if (this.lastStatsAt > 0 && now > this.lastStatsAt) {
+              const dtSec = (now - this.lastStatsAt) / 1000;
+              const deltaBytes = Math.max(0, stat.bytesReceived - this.lastBytesReceived);
+              kbps = Math.round((deltaBytes * 8) / dtSec / 1000);
+            }
+            this.lastBytesReceived = stat.bytesReceived;
+            this.lastStatsAt = now;
+          }
+        }
+      });
+      this.onStats({ rttMs: this.lastRttMs, fps, kbps, packetsLost });
+    } catch (_) {}
   }
 
   _scheduleAutoReconnect(delayMs = 3000) {
@@ -190,6 +249,9 @@ export class RtcClient {
   _cleanupPeer() {
     clearInterval(this.pingTimer);
     this.pingTimer = null;
+    clearInterval(this.statsTimer);
+    this.statsTimer = null;
+    this.lastRttMs = null;
     if (this.dc) {
       this.dc.onopen = null;
       this.dc.onclose = null;

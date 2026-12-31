@@ -15,8 +15,10 @@
     <div class="status-pill">
       <span id="statusDot" class="status-dot"></span>
       <span id="statusText" class="status-text">未连接</span>
+      <span id="netStats" class="net-stats hidden">--ms</span>
     </div>
     <div class="top-actions">
+      <button id="qualityBtn" class="chip-btn" title="切换清晰度/流畅度">流畅</button>
       <button id="zoomBtn" class="chip-btn" title="重置缩放">1.0x</button>
       <button id="fullscreenBtn" class="chip-btn" title="切换全屏">全屏</button>
       <button id="keyframeBtn" class="chip-btn" title="刷新关键帧">刷新</button>
@@ -51,6 +53,9 @@
     </button>
     <button id="windowBtn" class="tool-btn">
       <span class="ico">🪟</span><span>窗口</span>
+    </button>
+    <button id="screenshotBtn" class="tool-btn">
+      <span class="ico">📸</span><span>截图</span>
     </button>
     <button id="bugBtn" class="tool-btn bug-btn">
       <span class="ico">🐛</span><span>报 Bug</span>
@@ -95,6 +100,27 @@
         <button class="shortcut-pill" data-keys="ctrl,z">Ctrl+Z</button>
         <button class="shortcut-pill" data-keys="f5">F5 刷新</button>
         <button class="shortcut-pill" data-keys="ctrl,r">Ctrl+R</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Screenshot Preview Sheet -->
+  <div id="screenshotSheet" class="sheet-backdrop hidden">
+    <div class="sheet">
+      <div class="sheet-header">
+        <span id="screenshotTitle">电脑截图</span>
+        <div class="row">
+          <button id="hdScreenshotBtn" class="chip-btn">拉取原画</button>
+          <button id="closeScreenshotSheet" class="chip-btn">关闭</button>
+        </div>
+      </div>
+      <div class="screenshot-preview-wrap">
+        <div id="screenshotLoading" class="window-empty">正在从电脑抓取高清截图...</div>
+        <img id="screenshotImg" alt="电脑高清截图" style="display:none;" />
+      </div>
+      <div class="row">
+        <button id="saveScreenshotBtn" class="primary-btn" style="flex:1;" disabled>保存到手机</button>
+        <button id="shareScreenshotBtn" class="chip-btn" style="flex:1; padding:11px 12px; font-size:14px;" disabled>分享 / 发给微信</button>
       </div>
     </div>
   </div>

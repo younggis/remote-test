@@ -3,12 +3,13 @@ use crate::input::InputTraceEvent;
 use crate::protocol::AnnotationRect;
 use anyhow::{anyhow, Result};
 use chrono::Local;
-use image::{Rgba, RgbaImage};
+use image::{ImageFormat, Rgba, RgbaImage};
 use imageproc::drawing::draw_hollow_rect_mut;
 use imageproc::rect::Rect;
 use rand::distributions::Alphanumeric;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -136,6 +137,22 @@ pub fn save_feedback(
         id,
         annotated_path: abs_annotated,
     })
+}
+
+pub fn encode_raw_frame_png(raw_frame: &RawFrame) -> Result<Vec<u8>> {
+    let img = bgra_to_rgba_image(raw_frame.width, raw_frame.height, &raw_frame.bgra)?;
+    let mut buf = Cursor::new(Vec::new());
+    img.write_to(&mut buf, ImageFormat::Png)?;
+    Ok(buf.into_inner())
+}
+
+pub fn encode_raw_frame_jpeg(raw_frame: &RawFrame, quality: u8) -> Result<Vec<u8>> {
+    let rgba = bgra_to_rgba_image(raw_frame.width, raw_frame.height, &raw_frame.bgra)?;
+    let rgb = image::DynamicImage::ImageRgba8(rgba).into_rgb8();
+    let mut buf = Cursor::new(Vec::new());
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, quality);
+    enc.encode_image(&rgb)?;
+    Ok(buf.into_inner())
 }
 
 pub fn save_capture_snapshot(feedback_root: &Path, raw_frame: &RawFrame) -> Result<PathBuf> {

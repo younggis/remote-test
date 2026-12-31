@@ -26,16 +26,16 @@ pub struct CliArgs {
     #[arg(long, env = "RTB_TOKEN")]
     pub token: Option<String>,
 
-    /// Max long-edge resolution for H.264 streaming (guaranteed even; 1920 for sharp zoomed text)
-    #[arg(long, default_value_t = 1920, env = "RTB_MAX_EDGE")]
+    /// Max long-edge resolution for H.264 streaming (guaranteed even; default 960 for smooth mobile/4G)
+    #[arg(long, default_value_t = 960, env = "RTB_MAX_EDGE")]
     pub max_edge: u32,
 
     /// Target capture/encode FPS
-    #[arg(long, default_value_t = 20, env = "RTB_FPS")]
+    #[arg(long, default_value_t = 12, env = "RTB_FPS")]
     pub fps: u32,
 
-    /// Target H.264 bitrate in bps (default 3.5 Mbps for crisp zoomed UI)
-    #[arg(long, default_value_t = 3_500_000, env = "RTB_BITRATE")]
+    /// Target H.264 bitrate in bps (default 700 kbps for smooth mobile/DERP; switchable live in UI)
+    #[arg(long, default_value_t = 700_000, env = "RTB_BITRATE")]
     pub bitrate: u32,
 
     /// Allow Windows to auto-sleep/auto-lock normally (by default host-agent keeps the PC awake)

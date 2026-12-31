@@ -11,7 +11,7 @@ use openh264::formats::YUVSlices;
 use openh264::OpenH264API;
 use parking_lot::{Mutex, RwLock};
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
@@ -48,9 +48,9 @@ struct ActiveCapture {
 }
 
 pub struct CaptureManager {
-    max_edge: u32,
-    fps: u32,
-    bitrate: u32,
+    max_edge: Arc<AtomicU32>,
+    fps: Arc<AtomicU32>,
+    bitrate: Arc<AtomicU32>,
     frame_tx: broadcast::Sender<EncodedFrame>,
     keyframe_requested: Arc<AtomicBool>,
     latest_raw: Arc<RwLock<Option<RawFrame>>>,
@@ -61,14 +61,31 @@ impl CaptureManager {
     pub fn new(max_edge: u32, fps: u32, bitrate: u32) -> Arc<Self> {
         let (frame_tx, _) = broadcast::channel(32);
         Arc::new(Self {
-            max_edge,
-            fps,
-            bitrate,
+            max_edge: Arc::new(AtomicU32::new(max_edge)),
+            fps: Arc::new(AtomicU32::new(fps)),
+            bitrate: Arc::new(AtomicU32::new(bitrate)),
             frame_tx,
             keyframe_requested: Arc::new(AtomicBool::new(true)),
             latest_raw: Arc::new(RwLock::new(None)),
             active: Mutex::new(None),
         })
+    }
+
+    pub fn set_quality(&self, max_edge: u32, fps: u32, bitrate: u32) -> (u32, u32, u32) {
+        let max_edge = max_edge.clamp(480, 3840);
+        let fps = fps.clamp(5, 60);
+        let bitrate = bitrate.clamp(200_000, 16_000_000);
+        self.max_edge.store(max_edge, Ordering::Relaxed);
+        self.fps.store(fps, Ordering::Relaxed);
+        self.bitrate.store(bitrate, Ordering::Relaxed);
+        self.request_keyframe();
+        tracing::info!(
+            "Updated streaming quality live: max_edge={}px, fps={}, bitrate={}bps",
+            max_edge,
+            fps,
+            bitrate
+        );
+        (max_edge, fps, bitrate)
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<EncodedFrame> {
@@ -113,9 +130,9 @@ impl CaptureManager {
         let flags = CaptureFlags {
             hwnd,
             monitor_origin,
-            max_edge: self.max_edge,
-            fps: self.fps,
-            bitrate: self.bitrate,
+            max_edge: self.max_edge.clone(),
+            fps: self.fps.clone(),
+            bitrate: self.bitrate.clone(),
             frame_tx: self.frame_tx.clone(),
             keyframe_requested: self.keyframe_requested.clone(),
             latest_raw: self.latest_raw.clone(),
@@ -175,9 +192,9 @@ impl Drop for CaptureManager {
 struct CaptureFlags {
     hwnd: isize,
     monitor_origin: (i32, i32),
-    max_edge: u32,
-    fps: u32,
-    bitrate: u32,
+    max_edge: Arc<AtomicU32>,
+    fps: Arc<AtomicU32>,
+    bitrate: Arc<AtomicU32>,
     frame_tx: broadcast::Sender<EncodedFrame>,
     keyframe_requested: Arc<AtomicBool>,
     latest_raw: Arc<RwLock<Option<RawFrame>>>,
@@ -190,20 +207,26 @@ struct WgcCaptureHandler {
     encoder: Option<Encoder>,
     enc_width: u32,
     enc_height: u32,
+    enc_bitrate: u32,
+    enc_fps: u32,
     last_encoded_at: Option<Instant>,
-    min_frame_interval: Duration,
     crop_buf: Vec<u8>,
     resize_buf: Vec<u8>,
 }
 
 impl WgcCaptureHandler {
-    fn ensure_encoder(&mut self, width: u32, height: u32) -> Result<()> {
-        if self.encoder.is_some() && self.enc_width == width && self.enc_height == height {
+    fn ensure_encoder(&mut self, width: u32, height: u32, bitrate: u32, fps: u32) -> Result<()> {
+        if self.encoder.is_some()
+            && self.enc_width == width
+            && self.enc_height == height
+            && self.enc_bitrate == bitrate
+            && self.enc_fps == fps
+        {
             return Ok(());
         }
         let config = EncoderConfig::new()
-            .set_bitrate_bps(self.flags.bitrate)
-            .max_frame_rate(self.flags.fps as f32)
+            .set_bitrate_bps(bitrate)
+            .max_frame_rate(fps as f32)
             .rate_control_mode(RateControlMode::Bitrate)
             .enable_skip_frame(false);
 
@@ -215,7 +238,15 @@ impl WgcCaptureHandler {
         self.encoder = Some(encoder);
         self.enc_width = width;
         self.enc_height = height;
-        tracing::info!("Initialized OpenH264 encoder at {}x{}", width, height);
+        self.enc_bitrate = bitrate;
+        self.enc_fps = fps;
+        tracing::info!(
+            "Initialized OpenH264 encoder at {}x{} ({}fps, {}bps)",
+            width,
+            height,
+            fps,
+            bitrate
+        );
         Ok(())
     }
 }
@@ -225,14 +256,14 @@ impl GraphicsCaptureApiHandler for WgcCaptureHandler {
     type Error = anyhow::Error;
 
     fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
-        let fps = ctx.flags.fps.max(1);
         Ok(Self {
-            min_frame_interval: Duration::from_secs_f64(1.0 / fps as f64),
             flags: ctx.flags,
             resizer: Resizer::new(),
             encoder: None,
             enc_width: 0,
             enc_height: 0,
+            enc_bitrate: 0,
+            enc_fps: 0,
             last_encoded_at: None,
             crop_buf: Vec::new(),
             resize_buf: Vec::new(),
@@ -249,11 +280,16 @@ impl GraphicsCaptureApiHandler for WgcCaptureHandler {
             return Ok(());
         }
 
+        let cur_fps = self.flags.fps.load(Ordering::Relaxed).max(1);
+        let cur_max_edge = self.flags.max_edge.load(Ordering::Relaxed).max(320);
+        let cur_bitrate = self.flags.bitrate.load(Ordering::Relaxed).max(200_000);
+        let min_frame_interval = Duration::from_secs_f64(1.0 / cur_fps as f64);
+
         let now = Instant::now();
         let force_idr = self.flags.keyframe_requested.load(Ordering::Acquire);
         if !force_idr {
             if let Some(last) = self.last_encoded_at {
-                if now.duration_since(last) < self.min_frame_interval {
+                if now.duration_since(last) < min_frame_interval {
                     return Ok(());
                 }
             }
@@ -309,8 +345,8 @@ impl GraphicsCaptureApiHandler for WgcCaptureHandler {
             return Ok(());
         }
 
-        let (dst_w, dst_h) = compute_even_target_dims(src_w, src_h, self.flags.max_edge);
-        self.ensure_encoder(dst_w, dst_h)?;
+        let (dst_w, dst_h) = compute_even_target_dims(src_w, src_h, cur_max_edge);
+        self.ensure_encoder(dst_w, dst_h, cur_bitrate, cur_fps)?;
 
         // Resize if dimensions differ (always produces even dst_w x dst_h)
         let bgra_for_yuv: &[u8] = if dst_w != src_w || dst_h != src_h {
@@ -378,7 +414,7 @@ impl GraphicsCaptureApiHandler for WgcCaptureHandler {
             let duration = self
                 .last_encoded_at
                 .map(|last| now.duration_since(last).clamp(Duration::from_millis(10), Duration::from_millis(200)))
-                .unwrap_or(self.min_frame_interval);
+                .unwrap_or(min_frame_interval);
             self.last_encoded_at = Some(now);
 
             let _ = self.flags.frame_tx.send(EncodedFrame {
